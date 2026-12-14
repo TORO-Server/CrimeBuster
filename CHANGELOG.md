@@ -2,6 +2,10 @@
 
 バージョンごとの変更。タグはバージョンと対応する。
 
+## 未リリース
+
+- 認証サービスの答えの `scope` が `null` のとき、「scope の無いトークン」と同じに通していたのを、文字列でない scope と同じく 503 で断るようにした。api と mcp の判定 (`null` は通さない) にそろえる
+
 ## v0.5.2
 
 - auth の introspection (`/introspect`) に共有の秘密を付けられるようにした。`AUTH_INTROSPECT_SECRET` (auth の `INTROSPECT_SECRET` と同じ値) があれば `X-Toro-Token` で送る。無ければ従来どおり付けない

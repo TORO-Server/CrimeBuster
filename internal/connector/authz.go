@@ -94,11 +94,11 @@ func (a *Authz) Check(ctx context.Context, token string) (*Principal, authResult
 	var out struct {
 		Active bool `json:"active"`
 		Claims struct {
-			ID          string   `json:"id"`
-			Username    string   `json:"username"`
-			Roles       []string `json:"roles"`
-			RolesSource string   `json:"roles_source"`
-			Scope       *string  `json:"scope"`
+			ID          string          `json:"id"`
+			Username    string          `json:"username"`
+			Roles       []string        `json:"roles"`
+			RolesSource string          `json:"roles_source"`
+			Scope       json.RawMessage `json:"scope"`
 		} `json:"claims"`
 	}
 	if err := json.NewDecoder(io.LimitReader(res.Body, maxBody)).Decode(&out); err != nil {
@@ -107,7 +107,12 @@ func (a *Authz) Check(ctx context.Context, token string) (*Principal, authResult
 	if !out.Active || out.Claims.ID == "" {
 		return nil, authInvalid, "トークンが無効か、期限切れです"
 	}
-	if !scopeAllows(out.Claims.Scope) {
+	scope, ok := scopeOf(out.Claims.Scope)
+	if !ok {
+		// null や配列などの scope は、「無い」とも読まない (api / mcp と同じく、安全な側に倒す)
+		return nil, authUnavailable, "auth の返事の scope を読めません"
+	}
+	if !scopeAllows(scope) {
 		return nil, authForbidden, "トークンの scope に mcp がありません"
 	}
 	if a.requireLive && out.Claims.RolesSource != "live" {
@@ -120,6 +125,22 @@ func (a *Authz) Check(ctx context.Context, token string) (*Principal, authResult
 		}
 	}
 	return nil, authForbidden, "Admin 以上のロールが要ります"
+}
+
+// scopeOf は、auth の答えの scope を取り出す。キーが無いときだけ nil (scope の無いトークン) とし、
+// 文字列でないもの (null を含む) は ok=false にする。null を「無い」と同じに扱うと、scope の制限が外れるため。
+func scopeOf(raw json.RawMessage) (*string, bool) {
+	if raw == nil {
+		return nil, true
+	}
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		return nil, false
+	}
+	var s string
+	if err := json.Unmarshal(raw, &s); err != nil {
+		return nil, false
+	}
+	return &s, true
 }
 
 // scopeAllows は、トークンの scope がコネクタの操作を許しているか。
