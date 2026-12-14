@@ -2,6 +2,10 @@
 
 バージョンごとの変更。タグはバージョンと対応する。
 
+## 未リリース
+
+- Go を 1.27.5 へ更新した (標準ライブラリ net/http の脆弱性 GO-2026-7052 の修正)。コードの変更は無い
+
 ## v0.5.2
 
 - auth の introspection (`/introspect`) に共有の秘密を付けられるようにした。`AUTH_INTROSPECT_SECRET` (auth の `INTROSPECT_SECRET` と同じ値) があれば `X-Toro-Token` で送る。無ければ従来どおり付けない
