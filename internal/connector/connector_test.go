@@ -235,15 +235,18 @@ func TestConnectorScopeRule(t *testing.T) {
 	}
 }
 
-// auth の答えの scope が文字列でないときは、読めないものとして断る。
+// auth の答えの scope が文字列でないとき (null を含む) は、読めないものとして断る。
+// null を「scope が無い」と同じに扱わない (api / mcp の can_write・can_use_admin_tools と同じ判定)。
 func TestConnectorScopeWrongTypeFailsClosed(t *testing.T) {
-	auth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte(`{"active":true,"claims":{"id":"1","roles":["` + adminRole + `"],"roles_source":"live","scope":["mcp"]}}`))
-	}))
-	defer auth.Close()
-	a := NewAuthz(&config.Config{ConnectorConfig: config.ConnectorConfig{AuthInternalURL: auth.URL, AdminRoles: []string{adminRole}, RequireLiveRoles: true}})
-	if p, res, _ := a.Check(context.Background(), "tok"); p != nil || res != authUnavailable {
-		t.Fatalf("%v %v", p, res)
+	for _, scope := range []string{`["mcp"]`, `null`, `1`, `{"mcp":true}`} {
+		auth := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte(`{"active":true,"claims":{"id":"1","roles":["` + adminRole + `"],"roles_source":"live","scope":` + scope + `}}`))
+		}))
+		a := NewAuthz(&config.Config{ConnectorConfig: config.ConnectorConfig{AuthInternalURL: auth.URL, AdminRoles: []string{adminRole}, RequireLiveRoles: true}})
+		if p, res, _ := a.Check(context.Background(), "tok"); p != nil || res != authUnavailable {
+			t.Errorf("scope %s: %v %v", scope, p, res)
+		}
+		auth.Close()
 	}
 }
 
