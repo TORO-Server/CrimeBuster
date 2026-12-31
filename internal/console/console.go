@@ -26,6 +26,14 @@ type Console interface {
 	Run(ctx context.Context, cmd string) (string, error)
 }
 
+// RawRunner は、許可リストを通さずに cmd を送り、応答を加工せず (§ の書式コードも残して) 返せるコンソール。
+// コネクタの POST /v1/console が使う。送ってよい人かは、呼ぶ側の認可が決める。
+type RawRunner interface {
+	RunRaw(ctx context.Context, cmd string) (string, error)
+}
+
+var _ RawRunner = (*RconConsole)(nil)
+
 // Ops はサーバーに送るコマンドの組み立てと、応答の読み取り。
 type Ops struct{ C Console }
 

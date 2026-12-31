@@ -88,6 +88,10 @@ type ConsoleConfig struct {
 	RconAddr     string // RCON の接続先 (host:port)。空なら、コンソールは使わない
 	RconPassword string // RCON のパスワード (ホスト側の env_file で渡す。RCON_PASSWORD_FILE も可)
 	KickEnabled  bool
+
+	// Velocity のコンソールの中継 (POST /v1/console の target=velocity)。どちらかが空なら、その経路は使えない
+	VelocityConsoleURL   string // 中継の接続先 (例: http://velocity:8080)。{URL}/console へ送る
+	VelocityConsoleToken string // 中継の X-Console-Token (VELOCITY_CONSOLE_TOKEN または _FILE)
 }
 
 // ShotConfig は Renderer の画面の撮影。
@@ -160,6 +164,10 @@ func LoadConfig() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	velocityToken, err := envSecret("VELOCITY_CONSOLE_TOKEN")
+	if err != nil {
+		return nil, err
+	}
 	c := &Config{
 		Mode: Mode(envStr("CRIMEBUSTER_MODE", "observe")),
 		DBConfig: DBConfig{
@@ -218,6 +226,9 @@ func LoadConfig() (*Config, error) {
 			RconAddr:     envStr("RCON_ADDR", ""),
 			RconPassword: rconPassword,
 			KickEnabled:  envBool("KICK_ENABLED", false),
+
+			VelocityConsoleURL:   strings.TrimRight(envStr("VELOCITY_CONSOLE_URL", ""), "/"),
+			VelocityConsoleToken: velocityToken,
 		},
 		ShotConfig: ShotConfig{
 			RendererURL:   envStr("RENDERER_URL", ""),
