@@ -5,6 +5,7 @@ import (
 	"crime-buster/internal/app"
 	"crime-buster/internal/capture"
 	"crime-buster/internal/config"
+	"crime-buster/internal/console"
 	"crime-buster/internal/detect"
 	"crime-buster/internal/domain"
 	"crime-buster/internal/notify"
@@ -46,6 +47,7 @@ import (
 //	GET  /v1/screenshots/{job}                          撮れた画像 (PNG)。まだなら 202
 //	GET  /v1/discord/tools?query=                       使える Discord のツール
 //	POST /v1/discord/call {"tool","pathParams","body"}  Discord のツールを呼ぶ (許可したものだけ)
+//	POST /v1/console {"target","command"}               Paper (RCON) か Velocity のコンソールへ、コマンドをそのまま送り、応答を返す
 //
 // 認証は OAuth 2.0 の Bearer トークン (利用者のもの。共有の秘密は使わない)。auth の introspection (/introspect) に尋ね、
 // いまの Discord のロールが ADMIN_ROLE_IDS (Owner と Admin) のどれかの人だけを通す (authz.go)。内部のネットワークだけに出す。
@@ -60,6 +62,7 @@ type Connector struct {
 	base  context.Context // 裏で動く操作 (ロールバック) の寿命
 	log   *slog.Logger
 	audit string
+	vel   *console.VelocityConsole // 設定が無ければ nil
 
 	shotMu sync.Mutex
 	shots  map[string]*shotJob // job の ID → 撮影の状態
@@ -70,7 +73,7 @@ func NewConnector(base context.Context, g *app.Guard) (*Connector, error) {
 	if err != nil {
 		return nil, fmt.Errorf("CONNECTOR_DISCORD_ALLOW: %w", err)
 	}
-	return &Connector{g: g, authz: NewAuthz(g.Config()), allow: re, base: base, log: g.Logger(), audit: filepath.Join(g.Config().StorageConfig.DataDir, "audit.jsonl"), shots: map[string]*shotJob{}}, nil
+	return &Connector{g: g, authz: NewAuthz(g.Config()), allow: re, base: base, log: g.Logger(), audit: filepath.Join(g.Config().StorageConfig.DataDir, "audit.jsonl"), vel: console.NewVelocityConsole(g.Config()), shots: map[string]*shotJob{}}, nil
 }
 
 // Handler はコネクタの HTTP API の全部の経路。
@@ -91,6 +94,7 @@ func (c *Connector) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/screenshots/{job}", c.screenshotResult)
 	mux.HandleFunc("GET /v1/discord/tools", c.wrap(c.discordTools))
 	mux.HandleFunc("POST /v1/discord/call", c.wrap(c.discordCall))
+	mux.HandleFunc("POST /v1/console", c.wrap(c.consoleExec))
 	return c.authz.Middleware(mux)
 }
 
@@ -593,6 +597,83 @@ func (c *Connector) screenshotResult(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "image/png")
 		_, _ = w.Write(b)
 	}
+}
+
+// ---- コンソール ----
+
+// コンソールの経路の待ちの上限。RCON の 1 回のやり取り (接続・認証・応答の全部) と、Velocity の中継への 1 回の呼び出し。
+const (
+	consoleRconTimeout     = 30 * time.Second
+	consoleVelocityTimeout = 15 * time.Second
+)
+
+// consoleTarget は POST /v1/console の target に書ける値。
+const (
+	targetPaper    = "paper"
+	targetVelocity = "velocity"
+)
+
+// consoleExec は、コマンドをコンソールへそのまま送り、応答を加工せずに返す。許可リストも、内容の制限も無い
+// (送ってよい人かは、コネクタの認可 = Admin 以上が決める)。成否に関わらず、呼び出しは全文つきで audit.jsonl に残る。
+// 認証のあとに起きた失敗 (検証の失敗を含む) も同じ。
+func (c *Connector) consoleExec(r *http.Request) (res *result, err error) {
+	var in struct {
+		Target  string `json:"target"`
+		Command string `json:"command"`
+	}
+	// 結果 (outcome) は、どの出口でも残す。エラーの中身は、wrap が error に書く
+	defer func() {
+		if err != nil {
+			auditAdd(r, "outcome", "error")
+		} else {
+			auditAdd(r, "outcome", "ok")
+		}
+	}()
+	if p := principalOf(r); p != nil {
+		auditAdd(r, "actor_id", p.ID)
+		auditAdd(r, "actor_name", p.Name)
+	}
+	if err := readBody(r, &in); err != nil {
+		return nil, err
+	}
+	// 全文を残す (Discord の呼び出しと違い、ハッシュにしない。何を実行したかを、あとから正確に辿れるように)
+	auditAdd(r, "target", in.Target)
+	auditAdd(r, "command", in.Command)
+	if strings.TrimSpace(in.Command) == "" {
+		return nil, badRequest("command が要ります")
+	}
+	if in.Target != targetPaper && in.Target != targetVelocity {
+		return nil, badRequest("target は %s か %s", targetPaper, targetVelocity)
+	}
+	if err := c.g.CheckMode(); err != nil {
+		return nil, err
+	}
+
+	var out string
+	switch in.Target {
+	case targetPaper:
+		var raw console.RawRunner
+		if ops := c.g.Ops(); ops != nil {
+			raw, _ = ops.C.(console.RawRunner)
+		}
+		if raw == nil {
+			return nil, fmt.Errorf("%w: paper console not configured (RCON_ADDR)", domain.ErrUnavailable)
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), consoleRconTimeout)
+		defer cancel()
+		out, err = raw.RunRaw(ctx, in.Command)
+	case targetVelocity:
+		if c.vel == nil {
+			return nil, fmt.Errorf("%w: velocity console not configured", domain.ErrUnavailable)
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), consoleVelocityTimeout)
+		defer cancel()
+		out, err = c.vel.Run(ctx, in.Command)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &result{body: map[string]any{"ok": true, "target": in.Target, "response": out}}, nil
 }
 
 // ---- Discord ----

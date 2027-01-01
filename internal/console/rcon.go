@@ -60,11 +60,27 @@ var sectionRE = regexp.MustCompile(`§.`)
 
 // Run は、許可を確かめてから、接続して認証し、コマンドを送って応答の全文を返す。
 func (c *RconConsole) Run(ctx context.Context, cmd string) (string, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.Allow != nil && !c.Allow.Allowed(cmd) {
 		return "", fmt.Errorf("%w: 許可していないコマンドです: %s", domain.ErrForbidden, domain.OneLine(cmd, 200))
 	}
+	res, err := c.exchange(ctx, cmd)
+	if err != nil {
+		return "", err
+	}
+	return sectionRE.ReplaceAllString(res, ""), nil
+}
+
+// RunRaw は、許可リストを通さずにコマンドを送り、応答の全文を、そのままの文字で返す
+// (§ の書式コードも取らない)。コネクタの生コマンドの経路 (POST /v1/console) 専用。
+// 何を送ってよいかは、呼ぶ側の認可 (Admin 以上) が決める。ここには方針を持たない。
+func (c *RconConsole) RunRaw(ctx context.Context, cmd string) (string, error) {
+	return c.exchange(ctx, cmd)
+}
+
+// exchange は、接続して認証し、コマンドを送って、応答の全文 (加工なし) を返す。
+func (c *RconConsole) exchange(ctx context.Context, cmd string) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	if _, ok := ctx.Deadline(); !ok {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, rconDefaultWait)
@@ -90,11 +106,7 @@ func (c *RconConsole) Run(ctx context.Context, cmd string) (string, error) {
 	if err := s.auth(c.Password); err != nil {
 		return "", err
 	}
-	res, err := s.exec(cmd)
-	if err != nil {
-		return "", err
-	}
-	return sectionRE.ReplaceAllString(res, ""), nil
+	return s.exec(cmd)
 }
 
 type rconSession struct {
@@ -187,14 +199,15 @@ func (s *rconSession) exec(cmd string) (string, error) {
 		return "", fmt.Errorf("%w: RCON にコマンドを送れません: %v", domain.ErrUnavailable, err)
 	}
 	var out []byte
+	started := false // 返事のパケットを 1 つでも受けたか (本文が空の返事もある。出力の無いコマンド)
 	for {
-		if len(out) > 0 {
+		if started {
 			// 応答が始まっているので、短い待ちで終わりを判定する
 			_ = s.conn.SetReadDeadline(time.Now().Add(rconQuiet))
 		}
 		rid, _, body, err := s.readPacket()
 		if err != nil {
-			if len(out) > 0 {
+			if started {
 				if isTimeout(err) || errors.Is(err, io.EOF) {
 					return string(out), nil
 				}
@@ -202,6 +215,7 @@ func (s *rconSession) exec(cmd string) (string, error) {
 			return "", fmt.Errorf("%w: RCON の応答を読めません: %v", domain.ErrUnavailable, err)
 		}
 		if rid == id {
+			started = true
 			out = append(out, body...)
 			if len(out) > rconMaxResponse {
 				return "", fmt.Errorf("RCON: 応答が長すぎます")

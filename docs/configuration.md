@@ -103,6 +103,8 @@
 | `RCON_ADDR` | (空) | RCON の接続先 (`host:port`)。空ならコンソールを使わない |
 | `RCON_PASSWORD` | (空) | RCON のパスワード。ホスト側の env_file で渡す (`RCON_PASSWORD_FILE` でファイルからも読める) |
 | `KICK_ENABLED` | `false` | live で、検知したらすぐキックするか |
+| `VELOCITY_CONSOLE_URL` | (空) | Velocity のコンソールの中継の接続先 (例 `http://velocity:8080`)。コネクタのコンソールの経路 (connector-api を参照) の velocity が、この接続先の末尾に `/console` を足して送る。`VELOCITY_CONSOLE_TOKEN` と両方が揃わないと起動しない (両方空なら、velocity は使わない) |
+| `VELOCITY_CONSOLE_TOKEN` | (空) | 中継へ `X-Console-Token` で付けるトークン。ホスト側で管理し、リポジトリには置かない。`VELOCITY_CONSOLE_TOKEN_FILE` でファイルから読むこともできる |
 
 ### 撮影
 

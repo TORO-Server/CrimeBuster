@@ -97,6 +97,12 @@ func newConnEnv(t *testing.T, mode config.Mode) *connEnv {
 
 func newConnEnvCP(t *testing.T, mode config.Mode, cp *detect.CP) *connEnv {
 	t.Helper()
+	return newConnEnvCfg(t, mode, cp, nil)
+}
+
+// newConnEnvCfg は、設定を組み立てたあとに tweak で書き換えられる版 (コネクタを作る前に当てる)。
+func newConnEnvCfg(t *testing.T, mode config.Mode, cp *detect.CP, tweak func(*config.Config)) *connEnv {
+	t.Helper()
 	dir := t.TempDir()
 	cfg := &config.Config{
 		Mode:            mode,
@@ -130,6 +136,9 @@ func newConnEnvCP(t *testing.T, mode config.Mode, cp *detect.CP) *connEnv {
 	authSrv := httptest.NewServer(fa)
 	t.Cleanup(authSrv.Close)
 	cfg.AuthInternalURL = authSrv.URL
+	if tweak != nil {
+		tweak(cfg)
+	}
 	conn, err := NewConnector(context.Background(), g)
 	if err != nil {
 		t.Fatal(err)

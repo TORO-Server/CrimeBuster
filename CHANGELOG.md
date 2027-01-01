@@ -4,6 +4,9 @@
 
 ## 未リリース
 
+- コネクタに `POST /v1/console` を足した。`{"target": "paper" | "velocity", "command": "..."}` を、許可リストを通さずにコンソールへそのまま送り、応答を加工せずに返す (Paper は RCON で複数パケットの応答も全部、Velocity は中継 `{VELOCITY_CONSOLE_URL}/console`)。送ってよいかは、コネクタの認可 (Admin 以上) が決める。呼び出しは、成否に関わらず、コマンドの全文・target・結果・頼んだ人 (Discord の ID と名前) を audit.jsonl に残す。設定に `VELOCITY_CONSOLE_URL`、`VELOCITY_CONSOLE_TOKEN` (`_FILE` も可) を足した (両方空なら velocity は使えない)
+- Velocity の中継が HTTP 200 + `{"ok":false,...}` (未知のコマンド・完了待ちの超過・実行の例外) を返したとき、成功として返し監査にも `ok` と残していたのを、失敗として扱うようにした。`POST /v1/console` は 503 を返し、メッセージは中継の `error`、応答に集まった分があれば次の行にそれを続ける。監査の `outcome` は `error`。`ok` の無い応答は壊れた応答として 503
+- RCON で、本文が空の返事 (出力の無いコマンド) を受けたとき、期限まで待ってエラーにしていたのを、空の応答として返すようにした
 - 認証サービスの答えの `scope` が `null` のとき、「scope の無いトークン」と同じに通していたのを、文字列でない scope と同じく 503 で断るようにした。api と mcp の判定 (`null` は通さない) にそろえる
 - Go を 1.27.5 へ更新した (標準ライブラリ net/http の脆弱性 GO-2026-7052 の修正)。コードの変更は無い
 

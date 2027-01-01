@@ -118,6 +118,11 @@ func (c *Config) Validate() error {
 	checkURL("RENDERER_URL", c.ShotConfig.RendererURL, "http", "https")
 	checkURL("AUTH_INTERNAL_URL", c.ConnectorConfig.AuthInternalURL, "http", "https")
 	checkURL("DISCORD_MCP_URL", c.DiscordConfig.DiscordMCPURL, "http", "https")
+	checkURL("VELOCITY_CONSOLE_URL", c.ConsoleConfig.VelocityConsoleURL, "http", "https")
+	// Velocity のコンソールは、接続先とトークンの両方が揃って使える。片方だけでは、黙って使えないままになるので止める。
+	if (c.ConsoleConfig.VelocityConsoleURL == "") != (c.ConsoleConfig.VelocityConsoleToken == "") {
+		add("VELOCITY_CONSOLE_URL and VELOCITY_CONSOLE_TOKEN must be set together")
+	}
 
 	// RCON の接続先は host:port の形 (空ならコンソールを使わない)。
 	if c.ConsoleConfig.RconAddr != "" {
