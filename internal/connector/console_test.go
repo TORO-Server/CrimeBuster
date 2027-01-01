@@ -194,7 +194,7 @@ func TestConsoleVelocityRelay(t *testing.T) {
 	var gotTok, gotPath string
 	var gotBody map[string]string
 	status := http.StatusOK
-	reply := `{"response":"§6[proxy] 2 players\n"}`
+	reply := `{"ok":true,"response":"§6[proxy] 2 players\n"}`
 	vel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotTok, gotPath = r.Header.Get("X-Console-Token"), r.URL.Path
 		gotBody = nil
@@ -258,5 +258,42 @@ func TestConsoleVelocityNotConfigured(t *testing.T) {
 	lines := e.consoleAudit(t)
 	if len(lines) != 1 || lines[0]["command"] != "glist" || lines[0]["outcome"] != "error" || lines[0]["status"] != float64(503) {
 		t.Fatalf("audit: %v", lines)
+	}
+}
+
+// Velocity の中継が HTTP 200 + ok:false を返したら、成功にせず 503、監査も outcome=error で全文つき。
+func TestConsoleVelocityUpstreamNotOk(t *testing.T) {
+	reply := ""
+	vel := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(reply))
+	}))
+	defer vel.Close()
+	e := newConnEnvCfg(t, config.ModeReview, nil, func(c *config.Config) {
+		c.ConsoleConfig.VelocityConsoleURL, c.ConsoleConfig.VelocityConsoleToken = vel.URL, "dummy-velocity-token"
+	})
+	cmds := []string{"this-command-does-not-exist", "slow-command --with args"}
+	replies := []string{
+		`{"ok":false,"response":"","error":"unknown command"}`,
+		`{"ok":false,"response":"partial","error":"command did not complete within 5.0 s"}`,
+	}
+	wants := []string{"unknown command", "command did not complete within 5.0 s"}
+	for i := range cmds {
+		reply = replies[i]
+		code, body := e.do(t, "POST", "/v1/console", `{"target":"velocity","command":"`+cmds[i]+`"}`)
+		if code == 200 || code != 503 || !strings.Contains(string(body), wants[i]) {
+			t.Fatalf("%d: %d %s", i, code, body)
+		}
+		if strings.Contains(string(body), `"ok":true`) || strings.Contains(string(body), "dummy-velocity-token") {
+			t.Fatalf("%d: %s", i, body)
+		}
+	}
+	lines := e.consoleAudit(t)
+	if len(lines) != 2 {
+		t.Fatalf("audit: %v", lines)
+	}
+	for i, m := range lines {
+		if m["target"] != "velocity" || m["command"] != cmds[i] || m["outcome"] != "error" || m["status"] != float64(503) {
+			t.Errorf("audit[%d]: %v", i, m)
+		}
 	}
 }
